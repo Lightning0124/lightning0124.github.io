@@ -3,22 +3,60 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>敘述中文・景物烘托研習館｜DSE 寫作素材與三階挖空訓練</title>
+  <title>中文作文の作文素材</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&family=Noto+Serif+TC:wght@500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <div class="app-shell">
+  <!-- 密碼鎖定畫面（未輸入正確密碼前，主內容保持隱藏且資料維持 AES-256-GCM 密文狀態） -->
+  <section id="lockScreen" class="lock-screen" aria-label="密碼驗證">
+    <div class="lock-card" id="lockCard">
+      <div class="lock-top-actions">
+        <button id="lockThemeToggle" class="icon-btn" type="button" title="切換日間／夜間閱讀模式" aria-label="切換閱讀主題">🌙</button>
+      </div>
+      <div class="brand-seal lock-seal" aria-hidden="true">文</div>
+      <div class="brand-kicker">景物烘托專題・私人溫習空間</div>
+      <h1 class="lock-title">中文作文の作文素材</h1>
+      <p class="lock-desc">本網站內容已加密保護，請輸入訪問密碼以解鎖素材庫、骨架拆解與三階挖空測試。</p>
+
+      <form id="unlockForm" class="unlock-form" autocomplete="off">
+        <div class="pw-field">
+          <input
+            id="passwordInput"
+            type="password"
+            placeholder="請輸入訪問密碼"
+            aria-label="訪問密碼"
+            required
+          />
+          <button id="togglePwBtn" class="pw-toggle" type="button" aria-label="顯示或隱藏密碼" title="顯示或隱藏密碼">👁️</button>
+        </div>
+
+        <label class="keep-session">
+          <input id="keepSessionChk" type="checkbox" checked />
+          <span>在此分頁重新整理時保持解鎖（關閉分頁後自動上鎖）</span>
+        </label>
+
+        <div id="lockError" class="lock-error hidden" role="alert"></div>
+
+        <button id="unlockBtn" class="primary-btn lock-submit" type="submit">🔓 解鎖進入</button>
+      </form>
+
+      <div class="lock-foot">資料採用 PBKDF2-SHA256 與 AES-256-GCM 本地解密</div>
+    </div>
+  </section>
+
+  <!-- 主應用介面（解密成功後顯示） -->
+  <div id="appShell" class="app-shell hidden">
     <!-- 頂部導航列 -->
     <header class="top-header">
       <div class="header-inner">
         <div class="brand">
-          <div class="brand-seal" aria-hidden="true">景</div>
+          <div class="brand-seal" aria-hidden="true">文</div>
           <div>
-            <div class="brand-kicker">DSESTORY 筆記轉化・DSE 敘述寫作專題</div>
-            <h1 class="brand-title">景物烘托研習館</h1>
+            <div class="brand-kicker">景物烘托專題・DSE 寫作研習館</div>
+            <h1 class="brand-title">中文作文の作文素材</h1>
           </div>
         </div>
 
@@ -40,6 +78,9 @@
         <div class="header-actions">
           <button id="flashcardBtn" class="pill-btn" title="隨機閃卡抽背">
             <span>🎴 閃卡抽背</span>
+          </button>
+          <button id="lockBtn" class="icon-btn" title="鎖定網站" aria-label="鎖定網站">
+            🔒
           </button>
           <button id="themeToggle" class="icon-btn" title="切換日間／夜間閱讀模式" aria-label="切換閱讀主題">
             🌙
@@ -71,7 +112,7 @@
         <div class="panel-intro">
           <div>
             <h2>描寫素材庫・以景寫情</h2>
-            <p class="subtitle">收錄《辭海（上冊）》第二章五大景物維度原句，支援按情緒篩選、關鍵字檢索、收藏金句與標記熟練度。</p>
+            <p class="subtitle">收錄五大景物維度原句，支援按情緒篩選、關鍵字檢索、收藏金句與標記熟練度。</p>
           </div>
           <div class="quick-actions">
             <button id="onlyFavBtn" class="toggle-chip">⭐ 只看收藏 (<span id="favCountBadge">0</span>)</button>
@@ -84,7 +125,7 @@
           <div class="search-row">
             <div class="search-box">
               <span class="search-icon">🔍</span>
-              <input id="searchInput" type="search" placeholder="搜尋意象、關鍵詞或心境（如：曙光、獅子山、傘、木棉、藤椅、蘇軾……）" />
+              <input id="searchInput" type="search" placeholder="搜尋意象、關鍵詞或心境……" />
               <button id="clearSearchBtn" class="clear-btn hidden" aria-label="清除搜尋">✕</button>
             </div>
             <div class="result-count" id="resultCount">顯示 0 條素材</div>
@@ -118,32 +159,32 @@
         <div class="panel-intro">
           <div>
             <h2>骨架與邏輯拆解</h2>
-            <p class="subtitle">景物不是無關痛癢的背景，而是人物心境的「投影儀」與情節轉折的「節拍器」。</p>
+            <p class="subtitle">景物不是無關痛癢的背景，而是人物心境的投影與情節轉折的節拍器。</p>
           </div>
         </div>
 
         <!-- 核心公式卡片 -->
         <div class="formula-hero">
-          <div class="formula-badge">筆記核心心法</div>
+          <div class="formula-badge">核心心法</div>
           <div class="formula-equation">
             <div class="eq-node">
               <span class="eq-step">① 動態景物</span>
-              <span class="eq-desc">寫光的推移、雨的變化，不寫靜止狀態</span>
+              <span class="eq-desc">寫推移與變化，不寫靜止狀態</span>
             </div>
             <span class="eq-plus">+</span>
             <div class="eq-node">
               <span class="eq-step">② 感官與動作</span>
-              <span class="eq-desc">撐傘／收傘、低頭／抬頭、指尖觸碰</span>
+              <span class="eq-desc">以人物細節動作承接景物</span>
             </div>
             <span class="eq-plus">+</span>
             <div class="eq-node">
               <span class="eq-step">③ 心理投射</span>
-              <span class="eq-desc">物我扣連，用比喻或反問點破心境</span>
+              <span class="eq-desc">物我扣連，點破內在心境</span>
             </div>
             <span class="eq-plus">=</span>
             <div class="eq-node eq-result">
               <span class="eq-step">以景寫情</span>
-              <span class="eq-desc">不喊「我很傷心」，卻讓讀者身臨其境</span>
+              <span class="eq-desc">讓讀者自己從景中讀出情緒</span>
             </div>
           </div>
         </div>
@@ -153,7 +194,7 @@
           <article class="logic-card">
             <div class="logic-num">01</div>
             <h3>動態對比邏輯：寫「變」不寫「靜」</h3>
-            <p>靜止的描寫（如「天很亮」「下大雨」）缺乏感染力；高分寫法必寫<strong>變化過程</strong>，讓光影與天氣的推移同步對應心境的轉軌。</p>
+            <p>透過<strong>變化過程</strong>讓光影與天氣的推移同步對應心境的轉軌。</p>
             <div class="compare-box">
               <div class="compare-tabs">
                 <button class="cmp-btn active" data-cmp="0">光影變化</button>
@@ -167,7 +208,7 @@
           <article class="logic-card">
             <div class="logic-num">02</div>
             <h3>情緒座標邏輯：擇景先擇情</h3>
-            <p>動筆前先確定該段要寫哪種心情，再挑選相應時段、天氣、季節與場景。點擊下方心境，即時查看最佳景物搭配：</p>
+            <p>動筆前先確定該段心境，再挑選相應時段、天氣、季節與場景：</p>
             <div id="moodMatrixBtns" class="matrix-btns"></div>
             <div id="moodMatrixResult" class="matrix-result"></div>
           </article>
@@ -180,32 +221,32 @@
             <div class="flow-card">
               <span class="flow-tag">開首定調</span>
               <h4>負面埋伏，選會「變」的景</h4>
-              <p>先選一個能隨時間變化的景物（雨、落葉、天色、鐵閘、一盞燈），在開首以陰冷、昏暗或壓迫感帶出負面心境或遺憾。</p>
+              <p>先選一個能隨時間變化的景物，在開首帶出負面心境或懸念。</p>
             </div>
             <div class="flow-card">
               <span class="flow-tag">中段過渡</span>
               <h4>以物帶時，暗示轉折將至</h4>
-              <p>不必寫「春天到了」或「時間過得真快」，只需寫「木棉開了又謝」「街燈一盞接一盞熄滅」，自然推動時間與情節。</p>
+              <p>藉景物更迭自然推動時間與情節發展。</p>
             </div>
             <div class="flow-card">
               <span class="flow-tag">高潮借物</span>
               <h4>寫姿態與品格，再扣回自己</h4>
-              <p>寫完樹的年輪、竹的空心或海的寬容後，必須用一句反問或點題句扣回人物自身（如「我心中的那棵棗樹呢？」）。</p>
+              <p>寫完外物特質後，以反問或點題句扣回人物自身。</p>
             </div>
             <div class="flow-card">
               <span class="flow-tag">結尾收束</span>
               <h4>首尾呼應，景微變而情轉正</h4>
-              <p>結尾寫回開首同一景物，只需微調狀態（雨停了、閘內亮燈了、天亮了），無須說教，讀者即能感受心結已解。</p>
+              <p>結尾寫回開首同一景物並微調狀態，自然完成情感昇華。</p>
             </div>
           </div>
         </div>
 
-        <!-- 第一章：12組首尾呼應實戰對照 -->
+        <!-- 首尾呼應實戰對照 -->
         <div class="echo-section">
           <div class="echo-header">
             <div>
-              <h3 class="section-heading">實戰示範：筆記「首尾呼應」12 組景變情轉對照</h3>
-              <p class="subtitle">選取《辭海（上冊）》第一章經典範例，對比開首負面定調與結尾景變昇華。</p>
+              <h3 class="section-heading">實戰示範：12 組「景變情轉」首尾呼應對照</h3>
+              <p class="subtitle">對比開首負面定調與結尾景變昇華。</p>
             </div>
           </div>
           <div id="echoGrid" class="echo-grid"></div>
@@ -217,7 +258,7 @@
         <div class="panel-intro">
           <div>
             <h2>三階漸進式挖空測試</h2>
-            <p class="subtitle">循序漸進把景物描寫內化成考場直覺：先練詞彙精準度，再練核心金句，最後實現只憑首句獨立成段。</p>
+            <p class="subtitle">循序漸進將景物描寫內化成考場直覺：先練詞彙精準度，再練核心金句，最後只憑首句獨立成段。</p>
           </div>
         </div>
 
@@ -229,7 +270,7 @@
               <span class="stage-score" id="stage1Best">未作答</span>
             </div>
             <div class="stage-title">關鍵動詞、形容詞與連接詞</div>
-            <p class="stage-desc">挖空約 20% 核心動詞、形容詞與轉折連接詞（共 32 空），訓練煉字與邏輯銜接。</p>
+            <p class="stage-desc">挖空約 20% 核心動詞、形容詞與轉折連接詞，訓練煉字與邏輯銜接。</p>
           </button>
 
           <button class="stage-card" data-stage="2">
@@ -238,7 +279,7 @@
               <span class="stage-score" id="stage2Best">未作答</span>
             </div>
             <div class="stage-title">核心論點與金句挖空</div>
-            <p class="stage-desc">挖空約 50% 核心意象句與「以景寫情」點題金句（共 20 句），訓練文脈與金句記憶。</p>
+            <p class="stage-desc">挖空約 50% 核心意象句與點題金句，訓練文脈與金句記憶。</p>
           </button>
 
           <button class="stage-card" data-stage="3">
@@ -247,7 +288,7 @@
               <span class="stage-score" id="stage3Best">未作答</span>
             </div>
             <div class="stage-title">只留首句，全段默寫重構</div>
-            <p class="stage-desc">每段僅保留開頭第一句，其餘全部留白自主完成，附筆記範文對照與自評檢核表。</p>
+            <p class="stage-desc">每段僅保留開頭第一句，其餘全部留白自主完成，附範文對照與自評檢核表。</p>
           </button>
         </div>
 
@@ -272,7 +313,7 @@
 
         <!-- 底部提交與批改區 -->
         <div class="cloze-footer" id="clozeFooter">
-          <div class="cloze-summary" id="clozeSummary">填寫完成後，點擊「立即批改」查看得分與逐題解析。</div>
+          <div class="cloze-summary" id="clozeSummary">填寫完成後，點擊「立即批改並計分」查看得分與逐題解析。</div>
           <div class="cloze-footer-btns">
             <button id="revealAllBtn" class="ghost-btn">👀 顯示參考答案</button>
             <button id="gradeBtn" class="primary-btn">✅ 立即批改並計分</button>
@@ -304,12 +345,12 @@
         </div>
       </div>
     </div>
-
-    <!-- 複製成功提示 -->
-    <div id="toast" class="toast hidden">已複製到剪貼簿</div>
   </div>
 
-  <script src="data.js"></script>
+  <!-- 提示訊息 -->
+  <div id="toast" class="toast hidden">已複製到剪貼簿</div>
+
+  <script src="data.enc.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

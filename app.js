@@ -1,6 +1,9 @@
 (() => {
-  const DATA = window.DSE_DATA;
   const STORAGE_KEY = "dsestory_scenery_studio_v1";
+  const SESSION_KEY = "dsestory_unlocked_data_v1";
+
+  let DATA = null;
+  let appInitialized = false;
 
   const defaultState = {
     theme: "light",
@@ -83,19 +86,203 @@
     showToast._timer = setTimeout(() => toast.classList.add("hidden"), 2000);
   }
 
-  // ==================== 主題與分頁切換 ====================
   function applyTheme() {
-    document.body.classList.toggle("dark", state.theme === "dark");
-    document.getElementById("themeToggle").textContent = state.theme === "dark" ? "☀️" : "🌙";
+    const isDark = state.theme === "dark";
+    document.body.classList.toggle("dark", isDark);
+    const icon = isDark ? "☀️" : "🌙";
+    const t1 = document.getElementById("themeToggle");
+    const t2 = document.getElementById("lockThemeToggle");
+    if (t1) t1.textContent = icon;
+    if (t2) t2.textContent = icon;
   }
 
-  function initHeader() {
+  // ==================== 解密與鎖定機制（PBKDF2-SHA256 + AES-256-GCM） ====================
+  function base64ToBytes(b64) {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return bytes;
+  }
+
+  async function decryptPayload(password) {
+    const enc = window.DSE_ENCRYPTED;
+    if (!enc || enc.alg !== "AES-GCM" || !enc.data) {
+      throw new Error("找不到加密資料檔（data.enc.js）。");
+    }
+    if (!window.crypto || !window.crypto.subtle) {
+      throw new Error("目前瀏覽環境不支援 Web Crypto API，請透過 HTTPS 網址（例如 GitHub Pages）或 localhost 開啟。");
+    }
+
+    const encoder = new TextEncoder();
+    const keyMaterial = await window.crypto.subtle.importKey(
+      "raw",
+      encoder.encode(password),
+      "PBKDF2",
+      false,
+      ["deriveKey"]
+    );
+
+    const aesKey = await window.crypto.subtle.deriveKey(
+      {
+        name: "PBKDF2",
+        salt: base64ToBytes(enc.salt),
+        iterations: Number(enc.iter),
+        hash: "SHA-256"
+      },
+      keyMaterial,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["decrypt"]
+    );
+
+    const decryptedBuffer = await window.crypto.subtle.decrypt(
+      {
+        name: "AES-GCM",
+        iv: base64ToBytes(enc.iv)
+      },
+      aesKey,
+      base64ToBytes(enc.data)
+    );
+
+    const jsonText = new TextDecoder().decode(decryptedBuffer);
+    return JSON.parse(jsonText);
+  }
+
+  function unlockAppWithData(data, persistSession) {
+    DATA = data;
+    if (persistSession) {
+      try {
+        sessionStorage.setItem(SESSION_KEY, JSON.stringify(data));
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+
+    document.getElementById("lockScreen").classList.add("hidden");
+    document.getElementById("appShell").classList.remove("hidden");
+
+    if (!appInitialized) {
+      initHeader();
+      initLibraryControls();
+      initSkeletonControls();
+      initClozeControls();
+      initFlashcardModal();
+      appInitialized = true;
+    }
+
+    renderAll();
+  }
+
+  function lockApp() {
+    DATA = null;
+    gradedStage = null;
+    revealedStage = false;
+    try {
+      sessionStorage.removeItem(SESSION_KEY);
+    } catch {
+      // ignore
+    }
+
+    // 清空已渲染內容
+    document.getElementById("materialGrid").innerHTML = "";
+    document.getElementById("echoGrid").innerHTML = "";
+    document.getElementById("clozeContainer").innerHTML = "";
+    document.getElementById("compareContent").innerHTML = "";
+    document.getElementById("moodMatrixResult").innerHTML = "";
+    document.getElementById("flashcardModal").classList.add("hidden");
+
+    document.getElementById("appShell").classList.add("hidden");
+    document.getElementById("lockScreen").classList.remove("hidden");
+    const pwInput = document.getElementById("passwordInput");
+    pwInput.value = "";
+    document.getElementById("lockError").classList.add("hidden");
+    pwInput.focus();
+  }
+
+  function initLockScreen() {
     applyTheme();
+    document.getElementById("lockThemeToggle").addEventListener("click", () => {
+      state.theme = state.theme === "dark" ? "light" : "dark";
+      saveState();
+      applyTheme();
+    });
+
+    const pwInput = document.getElementById("passwordInput");
+    const togglePwBtn = document.getElementById("togglePwBtn");
+    togglePwBtn.addEventListener("click", () => {
+      const showing = pwInput.type === "text";
+      pwInput.type = showing ? "password" : "text";
+      togglePwBtn.textContent = showing ? "👁️" : "🙈";
+    });
+
+    // 若同一分頁已解鎖過，直接恢復
+    try {
+      const cached = sessionStorage.getItem(SESSION_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (parsed && Array.isArray(parsed.materials)) {
+          unlockAppWithData(parsed, false);
+          return;
+        }
+      }
+    } catch {
+      sessionStorage.removeItem(SESSION_KEY);
+    }
+
+    const form = document.getElementById("unlockForm");
+    const errorEl = document.getElementById("lockError");
+    const unlockBtn = document.getElementById("unlockBtn");
+    const lockCard = document.getElementById("lockCard");
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const pw = pwInput.value;
+      if (!pw) return;
+
+      errorEl.classList.add("hidden");
+      unlockBtn.disabled = true;
+      unlockBtn.textContent = "⏳ 驗證解密中……";
+
+      try {
+        const decrypted = await decryptPayload(pw);
+        const keep = document.getElementById("keepSessionChk").checked;
+        pwInput.value = "";
+        pwInput.type = "password";
+        togglePwBtn.textContent = "👁️";
+        unlockAppWithData(decrypted, keep);
+      } catch (err) {
+        const msg =
+          err && err.name === "OperationError"
+            ? "密碼錯誤，請再試一次。"
+            : err && err.message
+            ? err.message
+            : "解密失敗，請確認密碼是否正確。";
+        errorEl.textContent = msg;
+        errorEl.classList.remove("hidden");
+        lockCard.classList.remove("shake");
+        void lockCard.offsetWidth;
+        lockCard.classList.add("shake");
+        pwInput.select();
+      } finally {
+        unlockBtn.disabled = false;
+        unlockBtn.textContent = "🔓 解鎖進入";
+      }
+    });
+
+    pwInput.focus();
+  }
+
+  // ==================== 主題與分頁切換 ====================
+  function initHeader() {
     document.getElementById("themeToggle").addEventListener("click", () => {
       state.theme = state.theme === "dark" ? "light" : "dark";
       saveState();
       applyTheme();
     });
+
+    document.getElementById("lockBtn").addEventListener("click", lockApp);
 
     document.querySelectorAll(".nav-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -109,6 +296,7 @@
   }
 
   function updateProgressBar() {
+    if (!DATA) return;
     const total = DATA.materials.length;
     const masteredCount = state.mastered.length;
     const favCount = state.favorites.length;
@@ -130,6 +318,7 @@
 
   // ==================== TAB 1: 描寫素材庫 ====================
   function getFilteredMaterials() {
+    if (!DATA) return [];
     const q = searchQuery.trim().toLowerCase();
     return DATA.materials.filter((item) => {
       if (selectedCategory !== "全部" && item.category !== selectedCategory) return false;
@@ -146,6 +335,7 @@
   }
 
   function renderFilterChips() {
+    if (!DATA) return;
     const categories = ["全部", ...new Set(DATA.materials.map((m) => m.category))];
     const catContainer = document.getElementById("categoryChips");
     catContainer.innerHTML = categories
@@ -161,7 +351,6 @@
       });
     });
 
-    // 細分子類
     const subPool = selectedCategory === "全部"
       ? DATA.materials
       : DATA.materials.filter((m) => m.category === selectedCategory);
@@ -179,7 +368,6 @@
       });
     });
 
-    // 情緒座標
     const moods = ["全部", ...new Set(DATA.materials.flatMap((m) => m.moods))];
     const moodContainer = document.getElementById("moodChips");
     moodContainer.innerHTML = moods
@@ -194,7 +382,6 @@
       });
     });
 
-    // 分類心法橫幅
     const tipBanner = document.getElementById("categoryTipBanner");
     if (selectedCategory !== "全部" && DATA.categoryTips[selectedCategory]) {
       const tip = DATA.categoryTips[selectedCategory];
@@ -216,6 +403,7 @@
   }
 
   function renderMaterials() {
+    if (!DATA) return;
     const list = getFilteredMaterials();
     document.getElementById("resultCount").textContent = `顯示 ${list.length} / ${DATA.materials.length} 條素材`;
     const grid = document.getElementById("materialGrid");
@@ -326,6 +514,7 @@
 
   // ==================== TAB 2: 骨架與邏輯拆解 ====================
   function renderCompare() {
+    if (!DATA) return;
     const item = DATA.comparisons[activeCmp];
     document.getElementById("compareContent").innerHTML = `
       <div class="cmp-pair">
@@ -337,6 +526,7 @@
   }
 
   function renderMoodMatrix() {
+    if (!DATA) return;
     const btns = document.getElementById("moodMatrixBtns");
     btns.innerHTML = DATA.moodMatrix
       .map((m, idx) => `<button class="mx-btn ${idx === activeMoodMx ? "active" : ""}" data-idx="${idx}">${escapeHtml(m.mood)}</button>`)
@@ -360,6 +550,7 @@
   }
 
   function renderEchoPairs() {
+    if (!DATA) return;
     const grid = document.getElementById("echoGrid");
     grid.innerHTML = DATA.echoPairs
       .map(
@@ -382,7 +573,7 @@
       .join("");
   }
 
-  function initSkeletonTab() {
+  function initSkeletonControls() {
     document.querySelectorAll(".cmp-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         activeCmp = Number(btn.dataset.cmp);
@@ -390,19 +581,18 @@
         renderCompare();
       });
     });
-    renderCompare();
-    renderMoodMatrix();
-    renderEchoPairs();
   }
 
   // ==================== TAB 3: 三階漸進式挖空測試 ====================
   function getTargetPassages() {
+    if (!DATA) return [];
     if (activePassageFilter === "all") return DATA.clozePassages;
     const idx = Number(activePassageFilter);
     return DATA.clozePassages.filter((p) => p.id === idx);
   }
 
   function renderCloze() {
+    if (!DATA) return;
     const container = document.getElementById("clozeContainer");
     const passages = getTargetPassages();
     const isGraded = gradedStage === activeStage;
@@ -466,9 +656,7 @@
 
       document.getElementById("gradeBtn").textContent = "✅ 立即批改並計分";
       document.getElementById("revealAllBtn").textContent = revealedStage ? "🙈 隱藏參考答案" : "👀 顯示參考答案";
-      document.getElementById("toggleHintsBtn").classList.remove("hidden");
     } else {
-      // 第三階：高階默寫重構
       container.innerHTML = passages
         .map((p) => {
           const savedText = state.clozeInputs[3][p.id] || "";
@@ -530,7 +718,6 @@
 
       document.getElementById("gradeBtn").textContent = "📋 展開範文與自評檢核";
       document.getElementById("revealAllBtn").textContent = revealedStage ? "🙈 隱藏範文對照" : "👀 顯示範文對照";
-      document.getElementById("toggleHintsBtn").classList.remove("hidden");
     }
   }
 
@@ -601,7 +788,7 @@
     renderCloze();
   }
 
-  function initClozeTab() {
+  function initClozeControls() {
     document.querySelectorAll(".stage-card").forEach((card) => {
       card.addEventListener("click", () => {
         activeStage = Number(card.dataset.stage);
@@ -653,11 +840,11 @@
     });
 
     document.getElementById("gradeBtn").addEventListener("click", gradeCurrentStage);
-    renderCloze();
   }
 
   // ==================== 隨機閃卡抽背 Modal ====================
   function openFlashcard() {
+    if (!DATA) return;
     const filtered = getFilteredMaterials();
     flashcardPool = [...(filtered.length > 0 ? filtered : DATA.materials)].sort(() => Math.random() - 0.5);
     flashcardIdx = 0;
@@ -715,13 +902,16 @@
     });
   }
 
+  function renderAll() {
+    renderFilterChips();
+    renderMaterials();
+    renderCompare();
+    renderMoodMatrix();
+    renderEchoPairs();
+    renderCloze();
+    updateProgressBar();
+  }
+
   // ==================== 啟動 ====================
-  initHeader();
-  initLibraryControls();
-  renderFilterChips();
-  renderMaterials();
-  initSkeletonTab();
-  initClozeTab();
-  initFlashcardModal();
-  updateProgressBar();
+  initLockScreen();
 })();

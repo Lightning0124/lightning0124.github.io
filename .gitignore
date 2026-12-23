@@ -1,0 +1,5 @@
+# Keep original watermarked study notes and plaintext data local only
+*.pdf
+data.js
+.DS_Store
+*.swp
