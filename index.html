@@ -17,9 +17,9 @@
         <button id="lockThemeToggle" class="icon-btn" type="button" title="切換日間／夜間閱讀模式" aria-label="切換閱讀主題">🌙</button>
       </div>
       <div class="brand-seal lock-seal" aria-hidden="true">文</div>
-      <div class="brand-kicker">景物烘托專題・私人溫習空間</div>
+      <div class="brand-kicker">景物烘托・閱讀攻略・私人溫習空間</div>
       <h1 class="lock-title">中文作文の作文素材</h1>
-      <p class="lock-desc">本網站內容已加密保護，請輸入訪問密碼以解鎖素材庫、骨架拆解與三階挖空測試。</p>
+      <p class="lock-desc">本網站內容已加密保護，請輸入訪問密碼以解鎖描寫素材庫、閱讀攻略、骨架拆解與三階挖空測試。</p>
 
       <form id="unlockForm" class="unlock-form" autocomplete="off">
         <div class="pw-field">
@@ -55,7 +55,7 @@
         <div class="brand">
           <div class="brand-seal" aria-hidden="true">文</div>
           <div>
-            <div class="brand-kicker">景物烘托專題・DSE 寫作研習館</div>
+            <div class="brand-kicker">DSE 寫作・閱讀研習館</div>
             <h1 class="brand-title">中文作文の作文素材</h1>
           </div>
         </div>
@@ -72,6 +72,10 @@
           <button class="nav-btn" data-tab="cloze">
             <span class="nav-icon">✍️</span>
             <span>三階挖空測試</span>
+          </button>
+          <button class="nav-btn" data-tab="reading">
+            <span class="nav-icon">📖</span>
+            <span>閱讀攻略</span>
           </button>
         </nav>
 
@@ -97,6 +101,8 @@
             <span id="favoriteStat">已收藏 <strong>0</strong> 句</span>
             <span class="dot-sep">•</span>
             <span id="clozeStat">挖空完成：<strong>0 / 3 階</strong></span>
+            <span class="dot-sep">•</span>
+            <span id="readingStat">閱讀吸收：<strong>0 / 19</strong> 命題</span>
           </div>
           <div class="progress-track" aria-hidden="true">
             <div id="masteredProgressBar" class="progress-fill"></div>
@@ -319,6 +325,34 @@
             <button id="gradeBtn" class="primary-btn">✅ 立即批改並計分</button>
           </div>
         </div>
+      </section>
+
+      <!-- ==================== TAB 4: 閱讀攻略 ==================== -->
+      <section id="tab-reading" class="tab-panel">
+        <div class="panel-intro">
+          <div>
+            <h2>📖 敘述中文・獨門閱讀攻略</h2>
+            <p class="subtitle">由補習老師角度拆解「閱讀方向・四大立意・分析人事・比較手法」，配互動自測幫你真正理解並吸收。</p>
+          </div>
+          <div class="reading-badges">
+            <span class="rg-mini-stat" id="rgThemeProgress">已吸收命題 <strong>0 / 19</strong></span>
+            <span class="rg-mini-stat" id="rgQuizBest">測驗最佳 <strong>未作答</strong></span>
+          </div>
+        </div>
+
+        <nav class="reading-subnav" aria-label="閱讀攻略子分頁">
+          <button class="rg-subbtn active" data-sub="overview">🧭 總覽與五步法</button>
+          <button class="rg-subbtn" data-sub="themes">🎯 四大立意方向</button>
+          <button class="rg-subbtn" data-sub="people">👥 分析人事</button>
+          <button class="rg-subbtn" data-sub="compare">⚖️ 比較心法</button>
+          <button class="rg-subbtn" data-sub="quiz">🧠 互動實戰測驗</button>
+        </nav>
+
+        <div id="rg-overview" class="rg-subpanel active"></div>
+        <div id="rg-themes" class="rg-subpanel"></div>
+        <div id="rg-people" class="rg-subpanel"></div>
+        <div id="rg-compare" class="rg-subpanel"></div>
+        <div id="rg-quiz" class="rg-subpanel"></div>
       </section>
     </main>
 

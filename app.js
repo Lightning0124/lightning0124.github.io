@@ -1,6 +1,6 @@
 (() => {
   const STORAGE_KEY = "dsestory_scenery_studio_v1";
-  const SESSION_KEY = "dsestory_unlocked_data_v1";
+  const SESSION_KEY = "dsestory_unlocked_data_v2";
 
   let DATA = null;
   let appInitialized = false;
@@ -11,7 +11,10 @@
     mastered: [],
     clozeInputs: { 1: {}, 2: {}, 3: {} },
     stage3Checks: {},
-    bestScores: { 1: null, 2: null, 3: null }
+    bestScores: { 1: null, 2: null, 3: null },
+    absorbedThemes: [],
+    readingQuizAnswers: {},
+    readingQuizBest: null
   };
 
   let state = loadState();
@@ -37,6 +40,20 @@
   let flashcardIdx = 0;
   let flashcardFlipped = false;
 
+  // 閱讀攻略狀態
+  let activeReadingSub = "overview";
+  let activeFiveStep = 0;
+  let activeThemeDomain = "xiushen";
+  let themeSearchQuery = "";
+  let activeSitMethod = 0;
+  let activeAttMethod = 0;
+  let activeDseSitFilter = "全部";
+  let hideDseAnswers = false;
+  let activeCmpGroup = "different";
+  let activeCmpMethod = 0;
+  let activeQuizCat = "全部";
+  let quizRetryIds = null;
+
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -47,7 +64,10 @@
         ...parsed,
         clozeInputs: { 1: {}, 2: {}, 3: {}, ...(parsed.clozeInputs || {}) },
         stage3Checks: parsed.stage3Checks || {},
-        bestScores: { 1: null, 2: null, 3: null, ...(parsed.bestScores || {}) }
+        bestScores: { 1: null, 2: null, 3: null, ...(parsed.bestScores || {}) },
+        absorbedThemes: Array.isArray(parsed.absorbedThemes) ? parsed.absorbedThemes : [],
+        readingQuizAnswers: parsed.readingQuizAnswers && typeof parsed.readingQuizAnswers === "object" ? parsed.readingQuizAnswers : {},
+        readingQuizBest: typeof parsed.readingQuizBest === "number" ? parsed.readingQuizBest : null
       };
     } catch {
       return structuredClone(defaultState);
@@ -168,6 +188,7 @@
       initLibraryControls();
       initSkeletonControls();
       initClozeControls();
+      initReadingControls();
       initFlashcardModal();
       appInitialized = true;
     }
@@ -191,6 +212,10 @@
     document.getElementById("clozeContainer").innerHTML = "";
     document.getElementById("compareContent").innerHTML = "";
     document.getElementById("moodMatrixResult").innerHTML = "";
+    ["rg-overview", "rg-themes", "rg-people", "rg-compare", "rg-quiz"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = "";
+    });
     document.getElementById("flashcardModal").classList.add("hidden");
 
     document.getElementById("appShell").classList.add("hidden");
@@ -222,7 +247,7 @@
       const cached = sessionStorage.getItem(SESSION_KEY);
       if (cached) {
         const parsed = JSON.parse(cached);
-        if (parsed && Array.isArray(parsed.materials)) {
+        if (parsed && Array.isArray(parsed.materials) && parsed.readingGuide) {
           unlockAppWithData(parsed, false);
           return;
         }
@@ -308,6 +333,26 @@
     document.getElementById("clozeStat").innerHTML = `挖空完成：<strong>${completedStages} / 3 階</strong>`;
     const pct = total ? Math.round((masteredCount / total) * 100) : 0;
     document.getElementById("masteredProgressBar").style.width = `${pct}%`;
+
+    const rgTotalTopics = DATA.readingGuide
+      ? DATA.readingGuide.themeDomains.reduce((sum, d) => sum + d.topics.length, 0)
+      : 0;
+    const absorbedCount = state.absorbedThemes.length;
+    const readingStatEl = document.getElementById("readingStat");
+    if (readingStatEl) {
+      readingStatEl.innerHTML = `閱讀吸收：<strong>${absorbedCount} / ${rgTotalTopics}</strong> 命題`;
+    }
+    const rgThemeProg = document.getElementById("rgThemeProgress");
+    if (rgThemeProg) {
+      rgThemeProg.innerHTML = `已吸收命題 <strong>${absorbedCount} / ${rgTotalTopics}</strong>`;
+    }
+    const rgQuizBest = document.getElementById("rgQuizBest");
+    if (rgQuizBest) {
+      rgQuizBest.innerHTML =
+        state.readingQuizBest === null
+          ? `測驗最佳 <strong>未作答</strong>`
+          : `測驗最佳 <strong>${state.readingQuizBest}%</strong>`;
+    }
 
     [1, 2, 3].forEach((s) => {
       const el = document.getElementById(`stage${s}Best`);
@@ -902,6 +947,762 @@
     });
   }
 
+  // ==================== TAB 4: 閱讀攻略 ====================
+  function switchReadingSub(sub) {
+    activeReadingSub = sub;
+    document.querySelectorAll(".rg-subbtn").forEach((b) => b.classList.toggle("active", b.dataset.sub === sub));
+    document.querySelectorAll(".rg-subpanel").forEach((p) => p.classList.toggle("active", p.id === `rg-${sub}`));
+  }
+
+  function initReadingControls() {
+    document.querySelectorAll(".rg-subbtn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        switchReadingSub(btn.dataset.sub);
+      });
+    });
+  }
+
+  function copyPlainText(text, label) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard
+        .writeText(text)
+        .then(() => showToast(label || "已複製到剪貼簿"))
+        .catch(() => showToast("複製失敗，請手動選取"));
+    } else {
+      showToast("目前環境不支援自動複製，請手動選取");
+    }
+  }
+
+  function renderReadingOverview() {
+    const el = document.getElementById("rg-overview");
+    if (!el || !DATA || !DATA.readingGuide) return;
+    const intro = DATA.readingGuide.intro;
+    const step = intro.fiveSteps[activeFiveStep];
+
+    el.innerHTML = `
+      <div class="rg-hero">
+        <div class="formula-badge">名師導讀</div>
+        <h3>${escapeHtml(intro.headline)}</h3>
+        <p>${escapeHtml(intro.lead)}</p>
+      </div>
+
+      <h3 class="section-heading">三大致命失分陷阱（你中咗幾多個？）</h3>
+      <div class="rg-grid-3">
+        ${intro.pitfalls
+          .map(
+            (p) => `
+          <article class="rg-card rg-pitfall-card">
+            <div class="logic-num">${escapeHtml(p.no)}</div>
+            <h4>${escapeHtml(p.title)}</h4>
+            <p class="rg-muted">${escapeHtml(p.desc)}</p>
+            <div class="rg-fix"><strong>✅ 補習老師拆解法：</strong>${escapeHtml(p.fix)}</div>
+          </article>
+        `
+          )
+          .join("")}
+      </div>
+
+      <h3 class="section-heading" style="margin-top:24px;">奪星四項基本原則</h3>
+      <div class="rg-grid-4">
+        ${intro.principles
+          .map(
+            (pr) => `
+          <article class="rg-card rg-principle-card">
+            <span class="rg-chip-label">${escapeHtml(pr.label)}</span>
+            <h4>${escapeHtml(pr.title)}</h4>
+            <p>${escapeHtml(pr.desc)}</p>
+          </article>
+        `
+          )
+          .join("")}
+      </div>
+
+      <h3 class="section-heading" style="margin-top:24px;">互動「閱讀五步法」導覽（點擊每一步睇細節）</h3>
+      <div class="rg-stepper" role="tablist" aria-label="閱讀五步法">
+        ${intro.fiveSteps
+          .map(
+            (s, i) => `
+          <button class="rg-step-btn ${i === activeFiveStep ? "active" : ""}" data-step="${i}" type="button">
+            <span class="rg-step-num">Step ${s.step}</span>
+            <span class="rg-step-name">${escapeHtml(s.title)}</span>
+          </button>
+        `
+          )
+          .join("")}
+      </div>
+      <div class="rg-step-detail">
+        <div class="rg-step-detail-head">
+          <h4>第一步到第五步・Step ${step.step}：${escapeHtml(step.title)}</h4>
+          ${
+            step.targetSub && step.targetSub !== "overview"
+              ? `<button class="ghost-btn rg-jump-btn" data-jump="${escapeHtml(step.targetSub)}" type="button">前往專章精讀 →</button>`
+              : ""
+          }
+        </div>
+        <p><strong>🎯 做甚麼：</strong>${escapeHtml(step.action)}</p>
+        <p><strong>💡 老師口訣：</strong>${escapeHtml(step.tip)}</p>
+        <div class="rg-warn-box"><strong>⚠️ 常見失分位：</strong>${escapeHtml(step.trap)}</div>
+      </div>
+
+      <h3 class="section-heading" style="margin-top:26px;">四、道理句三大尋寶位（按可靠度排序）</h3>
+      <div class="rg-grid-3">
+        ${intro.moralPositions
+          .map(
+            (mp) => `
+          <article class="rg-card rg-moral-card">
+            <span class="rg-rank-badge">${escapeHtml(mp.rank)}</span>
+            <h4>${escapeHtml(mp.title)}</h4>
+            <p class="rg-muted">${escapeHtml(mp.desc)}</p>
+            <div class="rg-example-list">
+              ${mp.examples
+                .map(
+                  (ex) => `
+                <div class="rg-mini-example">
+                  <div class="rg-ex-work">${escapeHtml(ex.work)}</div>
+                  <div class="rg-ex-quote">${escapeHtml(ex.quote)}</div>
+                  <div class="rg-ex-basis">依據／點破：${escapeHtml(ex.basis)}</div>
+                </div>
+              `
+                )
+                .join("")}
+            </div>
+          </article>
+        `
+          )
+          .join("")}
+      </div>
+
+      <h3 class="section-heading" style="margin-top:26px;">五、四大結構關係（鎖定主旨落點）</h3>
+      <div class="rg-grid-2">
+        ${intro.structures
+          .map(
+            (st) => `
+          <article class="rg-card rg-struct-card">
+            <h4>${escapeHtml(st.name)}</h4>
+            <div class="rg-formula-inline">${escapeHtml(st.formula)}</div>
+            <p>${escapeHtml(st.desc)}</p>
+            <div class="rg-work-tags">
+              ${st.works.map((w) => `<span class="tag tag-cat">${escapeHtml(w)}</span>`).join("")}
+            </div>
+          </article>
+        `
+          )
+          .join("")}
+      </div>
+    `;
+
+    el.querySelectorAll(".rg-step-btn").forEach((b) => {
+      b.addEventListener("click", () => {
+        activeFiveStep = Number(b.dataset.step);
+        renderReadingOverview();
+      });
+    });
+
+    el.querySelectorAll(".rg-jump-btn").forEach((b) => {
+      b.addEventListener("click", () => {
+        switchReadingSub(b.dataset.jump);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+    });
+  }
+
+  function renderThemeTopicGrid() {
+    const grid = document.getElementById("rgThemeGrid");
+    if (!grid || !DATA || !DATA.readingGuide) return;
+    const domains = DATA.readingGuide.themeDomains;
+    const q = themeSearchQuery.trim().toLowerCase();
+
+    let items = [];
+    if (q) {
+      domains.forEach((d) => {
+        d.topics.forEach((t) => {
+          const hay = `${d.name} ${t.title} ${t.negative} ${t.positive} ${t.works} ${t.tutorNote} ${d.keywords.join(" ")}`.toLowerCase();
+          if (hay.includes(q)) items.push({ domain: d, topic: t });
+        });
+      });
+    } else {
+      const dom = domains.find((d) => d.id === activeThemeDomain) || domains[0];
+      items = dom.topics.map((t) => ({ domain: dom, topic: t }));
+    }
+
+    if (items.length === 0) {
+      grid.innerHTML = `<div class="empty-state">找不到符合「${escapeHtml(themeSearchQuery)}」的立意命題，試試搜尋「橘子」「放手」「孤獨」或「平淡」。</div>`;
+      return;
+    }
+
+    grid.innerHTML = items
+      .map(({ domain, topic }) => {
+        const done = state.absorbedThemes.includes(topic.id);
+        return `
+        <article class="rg-card rg-topic-card ${done ? "is-absorbed" : ""}">
+          <div class="rg-topic-head">
+            <div>
+              <span class="tag tag-cat">${escapeHtml(domain.name)}・${escapeHtml(domain.level)}</span>
+              <h4>${escapeHtml(topic.title)}</h4>
+            </div>
+            <button class="rg-absorb-btn ${done ? "active" : ""}" data-tid="${escapeHtml(topic.id)}" type="button">
+              ${done ? "✓ 已吸收" : "標記吸收"}
+            </button>
+          </div>
+          <div class="rg-polarity">
+            <div class="rg-neg">
+              <span class="rg-pol-label">−VE 困境／矛盾</span>
+              <p>${escapeHtml(topic.negative)}</p>
+            </div>
+            <div class="rg-pos">
+              <span class="rg-pol-label">+VE 昇華／道理</span>
+              <p>${escapeHtml(topic.positive)}</p>
+            </div>
+          </div>
+          <div class="rg-topic-meta">
+            <div><strong>📚 對應篇章：</strong>${escapeHtml(topic.works)}</div>
+            <div class="rg-tutor-note"><strong>🧑‍🏫 老師提點：</strong>${escapeHtml(topic.tutorNote)}</div>
+          </div>
+        </article>
+      `;
+      })
+      .join("");
+
+    grid.querySelectorAll(".rg-absorb-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const tid = btn.dataset.tid;
+        if (state.absorbedThemes.includes(tid)) {
+          state.absorbedThemes = state.absorbedThemes.filter((x) => x !== tid);
+        } else {
+          state.absorbedThemes.push(tid);
+        }
+        saveState();
+        updateProgressBar();
+        renderThemeTopicGrid();
+      });
+    });
+  }
+
+  function renderReadingThemes() {
+    const el = document.getElementById("rg-themes");
+    if (!el || !DATA || !DATA.readingGuide) return;
+    const domains = DATA.readingGuide.themeDomains;
+    const activeDom = domains.find((d) => d.id === activeThemeDomain) || domains[0];
+
+    el.innerHTML = `
+      <div class="formula-hero rg-theme-formula">
+        <div class="formula-badge">立意黃金結構</div>
+        <div class="formula-equation">
+          <div class="eq-node">
+            <span class="eq-step">前半 (−VE) 人生限制</span>
+            <span class="eq-desc">改變不了的困境或矛盾</span>
+          </div>
+          <span class="eq-plus">＋</span>
+          <div class="eq-node">
+            <span class="eq-step">後半 (+VE) 處世態度</span>
+            <span class="eq-desc">面對限制應有的昇華道理</span>
+          </div>
+          <span class="eq-plus">＝</span>
+          <div class="eq-node eq-result">
+            <span class="eq-step">文章主旨</span>
+            <span class="eq-desc">大膽假設・用文本證據求證</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="filter-card">
+        <div class="search-row">
+          <div class="search-box">
+            <span class="search-icon">🔍</span>
+            <input id="rgThemeSearch" type="search" placeholder="跨四維搜尋篇名或主題（如：橘子、放手、番薯、孤獨）……" value="${escapeHtml(themeSearchQuery)}" />
+            <button id="rgThemeClear" class="clear-btn ${themeSearchQuery ? "" : "hidden"}" type="button" aria-label="清除搜尋">✕</button>
+          </div>
+        </div>
+        <div class="rg-domain-tabs">
+          ${domains
+            .map(
+              (d) => `
+            <button class="rg-domain-btn ${d.id === activeThemeDomain && !themeSearchQuery ? "active" : ""}" data-dom="${escapeHtml(d.id)}" type="button">
+              <strong>${escapeHtml(d.name)}</strong>
+              <span>${escapeHtml(d.topics.length)} 個命題・${escapeHtml(d.level.replace(/^第.層：/, ""))}</span>
+            </button>
+          `
+            )
+            .join("")}
+        </div>
+        <p class="rg-domain-scope"><strong>當前範圍（${escapeHtml(activeDom.name)}）：</strong>${escapeHtml(activeDom.scope)}</p>
+      </div>
+
+      <div id="rgThemeGrid" class="rg-grid-2"></div>
+
+      <div class="rg-card rg-keyword-bank" style="margin-top:22px;">
+        <div class="rg-kb-head">
+          <div>
+            <h3>主旨立意常見字眼庫（點擊即可複製）</h3>
+            <p class="subtitle">溫習時熟記呢批「滿分字眼」，寫長問答時即刻寫得精準又到位。</p>
+          </div>
+        </div>
+        <div class="rg-kb-groups">
+          ${domains
+            .map(
+              (d) => `
+            <div class="rg-kb-row">
+              <span class="rg-kb-label">${escapeHtml(d.name)}</span>
+              <div class="rg-kb-chips">
+                ${d.keywords
+                  .map(
+                    (kw) => `<button class="chip rg-kw-chip" data-kw="${escapeHtml(kw)}" type="button">${escapeHtml(kw)}</button>`
+                  )
+                  .join("")}
+              </div>
+            </div>
+          `
+            )
+            .join("")}
+        </div>
+      </div>
+    `;
+
+    const searchInput = document.getElementById("rgThemeSearch");
+    const clearBtn = document.getElementById("rgThemeClear");
+    searchInput.addEventListener("input", () => {
+      themeSearchQuery = searchInput.value;
+      clearBtn.classList.toggle("hidden", !themeSearchQuery);
+      el.querySelectorAll(".rg-domain-btn").forEach((b) => {
+        b.classList.toggle("active", !themeSearchQuery && b.dataset.dom === activeThemeDomain);
+      });
+      renderThemeTopicGrid();
+    });
+
+    clearBtn.addEventListener("click", () => {
+      themeSearchQuery = "";
+      searchInput.value = "";
+      clearBtn.classList.add("hidden");
+      renderReadingThemes();
+    });
+
+    el.querySelectorAll(".rg-domain-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeThemeDomain = btn.dataset.dom;
+        themeSearchQuery = "";
+        renderReadingThemes();
+      });
+    });
+
+    el.querySelectorAll(".rg-kw-chip").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const kw = btn.dataset.kw;
+        copyPlainText(kw, `已複製字眼：「${kw}」`);
+      });
+    });
+
+    renderThemeTopicGrid();
+  }
+
+  function renderReadingPeople() {
+    const el = document.getElementById("rg-people");
+    if (!el || !DATA || !DATA.readingGuide) return;
+    const pa = DATA.readingGuide.peopleAnalysis;
+    const sitM = pa.findSituationMethods[activeSitMethod];
+    const attM = pa.findAttitudeMethods[activeAttMethod];
+    const sitCategories = ["全部", ...pa.situationTypes.map((s) => s.id)];
+    const filteredDse =
+      activeDseSitFilter === "全部"
+        ? pa.dseExamples
+        : pa.dseExamples.filter((ex) => ex.type === activeDseSitFilter);
+
+    el.innerHTML = `
+      <div class="formula-hero rg-people-formula">
+        <div class="formula-badge">分析人事公式</div>
+        <div class="formula-equation">
+          <div class="eq-node">
+            <span class="eq-step">① 處境</span>
+            <span class="eq-desc">人物面對怎樣的事情</span>
+          </div>
+          <span class="eq-plus">＋</span>
+          <div class="eq-node">
+            <span class="eq-step">② 態度／行為</span>
+            <span class="eq-desc">動機 → 行為 → 結果</span>
+          </div>
+          <span class="eq-plus">＝</span>
+          <div class="eq-node eq-result">
+            <span class="eq-step">準確主旨與人物形象</span>
+            <span class="eq-desc">具文本依據的高分答案</span>
+          </div>
+        </div>
+        <div class="rg-formula-note"><strong>🧑‍🏫 名師提醒：</strong>${escapeHtml(pa.formulaNote)}</div>
+      </div>
+
+      <h3 class="section-heading">2.1 處境四大類</h3>
+      <div class="rg-grid-2">
+        ${pa.situationTypes
+          .map(
+            (st) => `
+          <article class="rg-card rg-sit-card">
+            <h4>${escapeHtml(st.title)}</h4>
+            <p>${escapeHtml(st.desc)}</p>
+            <div class="rg-muted" style="font-size:0.84rem;margin-top:8px;"><strong>代表篇章：</strong>${escapeHtml(st.works)}</div>
+          </article>
+        `
+          )
+          .join("")}
+      </div>
+
+      <div class="logic-grid" style="margin-top:22px;">
+        <article class="logic-card">
+          <div class="logic-num">2.3</div>
+          <h3>如何找出「處境」？（四大雷達）</h3>
+          <div class="compare-tabs rg-wrap-tabs">
+            ${pa.findSituationMethods
+              .map(
+                (m, i) => `<button class="cmp-btn rg-sitm-btn ${i === activeSitMethod ? "active" : ""}" data-i="${i}" type="button">${escapeHtml(m.title)}</button>`
+              )
+              .join("")}
+          </div>
+          <div class="rg-method-panel">
+            <div><strong>🔍 搜尋訊號：</strong>${escapeHtml(sitM.clues)}</div>
+            <div style="margin-top:8px;"><strong>📄 HKDSE 實例：</strong>${escapeHtml(sitM.example)}</div>
+            <div class="rg-takeaway"><strong>🎯 對應處境：</strong>${escapeHtml(sitM.meaning)}</div>
+          </div>
+        </article>
+
+        <article class="logic-card">
+          <div class="logic-num">2.4</div>
+          <h3>如何找出「態度／行為」？（五大線索）</h3>
+          <div class="compare-tabs rg-wrap-tabs">
+            ${pa.findAttitudeMethods
+              .map(
+                (m, i) => `<button class="cmp-btn rg-attm-btn ${i === activeAttMethod ? "active" : ""}" data-i="${i}" type="button">${escapeHtml(m.title)}</button>`
+              )
+              .join("")}
+          </div>
+          <div class="rg-method-panel">
+            <div><strong>🔍 搜尋訊號：</strong>${escapeHtml(attM.clues)}</div>
+            <div style="margin-top:8px;"><strong>📄 示例分析：</strong>${escapeHtml(attM.example)}</div>
+            <div class="rg-takeaway"><strong>🎯 提煉態度：</strong>${escapeHtml(attM.takeaway)}</div>
+          </div>
+        </article>
+      </div>
+
+      <div class="rg-dse-section" style="margin-top:26px;">
+        <div class="panel-intro" style="margin-bottom:14px;">
+          <div>
+            <h3 class="section-heading" style="margin:0;">2.2 HKDSE 歷屆白話文 14 篇人事拆解全表</h3>
+            <p class="subtitle">試著開啟「主動回憶模式」，先遮住答案自己講出主旨，再展開核對！</p>
+          </div>
+          <button id="rgRecallToggle" class="toggle-chip ${hideDseAnswers ? "active" : ""}" type="button">
+            ${hideDseAnswers ? "👀 顯示所有主旨與態度" : "🙈 遮住主旨／態度自測"}
+          </button>
+        </div>
+
+        <div class="chip-list" style="margin-bottom:14px;">
+          ${sitCategories
+            .map(
+              (c) => `<button class="chip rg-dse-cat ${activeDseSitFilter === c ? "active" : ""}" data-cat="${escapeHtml(c)}" type="button">${escapeHtml(c)}</button>`
+            )
+            .join("")}
+        </div>
+
+        <div class="rg-dse-grid">
+          ${filteredDse
+            .map(
+              (ex) => `
+            <article class="rg-card rg-dse-card">
+              <div class="rg-dse-head">
+                <h4>${escapeHtml(ex.work)}</h4>
+                <span class="tag tag-mood">${escapeHtml(ex.type)}</span>
+              </div>
+              <div class="rg-dse-row">
+                <span class="rg-dse-label">① 面對處境</span>
+                <p>${escapeHtml(ex.situation)}</p>
+              </div>
+              ${
+                hideDseAnswers
+                  ? `<details class="rg-reveal-box"><summary>先自己諗答案，再按此核對態度與主旨</summary>
+                      <div class="rg-dse-row" style="margin-top:8px;"><span class="rg-dse-label">② 態度／行為</span><p>${escapeHtml(ex.attitude)}</p></div>
+                      <div class="rg-dse-theme"><strong>主旨：</strong>${escapeHtml(ex.theme)}</div>
+                    </details>`
+                  : `<div class="rg-dse-row">
+                      <span class="rg-dse-label">② 態度／行為</span>
+                      <p>${escapeHtml(ex.attitude)}</p>
+                    </div>
+                    <div class="rg-dse-theme"><strong>主旨：</strong>${escapeHtml(ex.theme)}</div>`
+              }
+            </article>
+          `
+            )
+            .join("")}
+        </div>
+      </div>
+    `;
+
+    el.querySelectorAll(".rg-sitm-btn").forEach((b) => {
+      b.addEventListener("click", () => {
+        activeSitMethod = Number(b.dataset.i);
+        renderReadingPeople();
+      });
+    });
+
+    el.querySelectorAll(".rg-attm-btn").forEach((b) => {
+      b.addEventListener("click", () => {
+        activeAttMethod = Number(b.dataset.i);
+        renderReadingPeople();
+      });
+    });
+
+    el.querySelectorAll(".rg-dse-cat").forEach((b) => {
+      b.addEventListener("click", () => {
+        activeDseSitFilter = b.dataset.cat;
+        renderReadingPeople();
+      });
+    });
+
+    const recallBtn = document.getElementById("rgRecallToggle");
+    if (recallBtn) {
+      recallBtn.addEventListener("click", () => {
+        hideDseAnswers = !hideDseAnswers;
+        renderReadingPeople();
+      });
+    }
+  }
+
+  function renderReadingCompare() {
+    const el = document.getElementById("rg-compare");
+    if (!el || !DATA || !DATA.readingGuide) return;
+    const cg = DATA.readingGuide.comparisonsGuide;
+    const grp = cg.groups.find((g) => g.id === activeCmpGroup) || cg.groups[0];
+    const safeIdx = Math.min(activeCmpMethod, grp.methods.length - 1);
+    const method = grp.methods[safeIdx];
+
+    el.innerHTML = `
+      <div class="rg-hero">
+        <div class="formula-badge">比較心法核心</div>
+        <h3>${escapeHtml(cg.headline)}</h3>
+        <p>${escapeHtml(cg.rule)}</p>
+      </div>
+
+      <div class="rg-cmp-group-tabs">
+        ${cg.groups
+          .map(
+            (g) => `
+          <button class="rg-grp-btn ${g.id === activeCmpGroup ? "active" : ""}" data-grp="${escapeHtml(g.id)}" type="button">
+            ${g.id === "different" ? "⚡ " : "🔗 "}${escapeHtml(g.label)}
+          </button>
+        `
+          )
+          .join("")}
+      </div>
+
+      <div class="rg-method-tabs">
+        ${grp.methods
+          .map(
+            (m, i) => `
+          <button class="chip ${i === safeIdx ? "active" : ""}" data-m="${i}" type="button">
+            ${escapeHtml(m.code)} ${escapeHtml(m.name)}
+          </button>
+        `
+          )
+          .join("")}
+      </div>
+
+      <div class="rg-card rg-cmp-header-card">
+        <div class="rg-cmp-title-row">
+          <h3>${escapeHtml(method.code)} ${escapeHtml(method.name)}</h3>
+          <span class="rg-formula-inline">${escapeHtml(method.formula)}</span>
+        </div>
+        <p>${escapeHtml(method.desc)}</p>
+        <div class="rg-takeaway"><strong>✍️ 考場滿分答題骨架：</strong>${escapeHtml(method.answerFrame)}</div>
+      </div>
+
+      <div class="rg-cmp-cases">
+        ${method.cases
+          .map(
+            (c) => `
+          <article class="rg-card rg-case-card">
+            <h4 class="rg-case-work">${escapeHtml(c.work)}</h4>
+            <div class="rg-vs-grid ${c.mid ? "has-mid" : ""}">
+              <div class="rg-vs-col rg-vs-left">
+                <span class="rg-vs-label">${escapeHtml(c.leftLabel)}</span>
+                <p>${escapeHtml(c.left)}</p>
+              </div>
+              ${
+                c.mid
+                  ? `<div class="rg-vs-col rg-vs-mid">
+                      <span class="rg-vs-label">${escapeHtml(c.midLabel)}</span>
+                      <p>${escapeHtml(c.mid)}</p>
+                    </div>`
+                  : ""
+              }
+              <div class="rg-vs-col rg-vs-right">
+                <span class="rg-vs-label">${escapeHtml(c.rightLabel)}</span>
+                <p>${escapeHtml(c.right)}</p>
+              </div>
+            </div>
+            <div class="rg-case-point"><strong>🎯 提煉要旨：</strong>${escapeHtml(c.point)}</div>
+          </article>
+        `
+          )
+          .join("")}
+      </div>
+    `;
+
+    el.querySelectorAll(".rg-grp-btn").forEach((b) => {
+      b.addEventListener("click", () => {
+        activeCmpGroup = b.dataset.grp;
+        activeCmpMethod = 0;
+        renderReadingCompare();
+      });
+    });
+
+    el.querySelectorAll(".rg-method-tabs .chip").forEach((b) => {
+      b.addEventListener("click", () => {
+        activeCmpMethod = Number(b.dataset.m);
+        renderReadingCompare();
+      });
+    });
+  }
+
+  function renderReadingQuiz() {
+    const el = document.getElementById("rg-quiz");
+    if (!el || !DATA || !DATA.readingGuide) return;
+    const allQ = DATA.readingGuide.quiz;
+    const cats = ["全部", ...new Set(allQ.map((q) => q.category))];
+
+    let pool = activeQuizCat === "全部" ? allQ : allQ.filter((q) => q.category === activeQuizCat);
+    if (quizRetryIds && quizRetryIds.length > 0) {
+      pool = allQ.filter((q) => quizRetryIds.includes(q.id));
+    }
+
+    const answeredAll = allQ.filter((q) => state.readingQuizAnswers[q.id] !== undefined);
+    const correctAll = answeredAll.filter((q) => state.readingQuizAnswers[q.id] === q.answer);
+    const wrongAll = answeredAll.filter((q) => state.readingQuizAnswers[q.id] !== q.answer);
+    const overallPct = allQ.length ? Math.round((correctAll.length / allQ.length) * 100) : 0;
+
+    if (answeredAll.length === allQ.length && allQ.length > 0) {
+      if (state.readingQuizBest === null || overallPct > state.readingQuizBest) {
+        state.readingQuizBest = overallPct;
+        saveState();
+        updateProgressBar();
+      }
+    }
+
+    el.innerHTML = `
+      <div class="rg-quiz-top rg-card">
+        <div class="rg-quiz-stats">
+          <div>
+            <h3>即學即測：把方法變成考場直覺</h3>
+            <p class="subtitle">已作答 <strong>${answeredAll.length} / ${allQ.length}</strong> 題・答對 <strong>${correctAll.length}</strong> 題${wrongAll.length ? `・答錯 <strong style="color:var(--error);">${wrongAll.length}</strong> 題` : ""}</p>
+          </div>
+          <div class="rg-quiz-actions">
+            ${wrongAll.length ? `<button id="rgRetryWrongBtn" class="ghost-btn" type="button">🎯 只重練錯題 (${wrongAll.length})</button>` : ""}
+            <button id="rgResetQuizBtn" class="ghost-btn" type="button">🔄 清空全部重練</button>
+          </div>
+        </div>
+        <div class="progress-track" style="width:100%;margin-top:10px;" aria-hidden="true">
+          <div class="progress-fill" style="width:${Math.round((answeredAll.length / allQ.length) * 100)}%"></div>
+        </div>
+        ${
+          quizRetryIds
+            ? `<div class="rg-retry-banner">目前為「錯題精練模式」 <button id="rgExitRetryBtn" class="clear-inline-btn" type="button">返回全部題目</button></div>`
+            : `<div class="chip-list" style="margin-top:12px;">
+                ${cats.map((c) => `<button class="chip rg-qcat ${activeQuizCat === c ? "active" : ""}" data-cat="${escapeHtml(c)}" type="button">${escapeHtml(c)}</button>`).join("")}
+              </div>`
+        }
+      </div>
+
+      <div class="rg-quiz-list">
+        ${pool
+          .map((q, idx) => {
+            const chosen = state.readingQuizAnswers[q.id];
+            const hasAns = chosen !== undefined;
+            const isRight = hasAns && chosen === q.answer;
+            return `
+            <article class="rg-card rg-q-card ${hasAns ? (isRight ? "q-right" : "q-wrong") : ""}">
+              <div class="rg-q-meta">
+                <span class="tag tag-cat">${escapeHtml(q.category)}</span>
+                <span class="rg-q-num">第 ${idx + 1} 題</span>
+                ${hasAns ? `<span class="rg-q-badge ${isRight ? "ok" : "bad"}">${isRight ? "✓ 答對" : "✕ 再諗諗"}</span>` : ""}
+              </div>
+              <h4 class="rg-q-title">${escapeHtml(q.question)}</h4>
+              <div class="rg-opt-list">
+                ${q.options
+                  .map((opt, oi) => {
+                    let cls = "rg-opt-btn";
+                    if (hasAns) {
+                      if (oi === q.answer) cls += " is-correct";
+                      else if (oi === chosen) cls += " is-wrong";
+                    }
+                    const letter = ["A", "B", "C", "D"][oi] || String(oi + 1);
+                    return `<button class="${cls}" data-qid="${escapeHtml(q.id)}" data-oi="${oi}" type="button" ${hasAns ? "disabled" : ""}>
+                      <span class="rg-opt-letter">${letter}</span>
+                      <span>${escapeHtml(opt)}</span>
+                    </button>`;
+                  })
+                  .join("")}
+              </div>
+              ${
+                hasAns
+                  ? `<div class="rg-q-explain"><strong>🧑‍🏫 名師解說：</strong>${escapeHtml(q.explanation)}</div>`
+                  : ""
+              }
+            </article>
+          `;
+          })
+          .join("")}
+      </div>
+    `;
+
+    el.querySelectorAll(".rg-qcat").forEach((b) => {
+      b.addEventListener("click", () => {
+        activeQuizCat = b.dataset.cat;
+        renderReadingQuiz();
+      });
+    });
+
+    el.querySelectorAll(".rg-opt-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const qid = btn.dataset.qid;
+        const oi = Number(btn.dataset.oi);
+        state.readingQuizAnswers[qid] = oi;
+        saveState();
+        renderReadingQuiz();
+      });
+    });
+
+    const retryBtn = document.getElementById("rgRetryWrongBtn");
+    if (retryBtn) {
+      retryBtn.addEventListener("click", () => {
+        quizRetryIds = wrongAll.map((q) => q.id);
+        wrongAll.forEach((q) => delete state.readingQuizAnswers[q.id]);
+        saveState();
+        renderReadingQuiz();
+      });
+    }
+
+    const exitRetryBtn = document.getElementById("rgExitRetryBtn");
+    if (exitRetryBtn) {
+      exitRetryBtn.addEventListener("click", () => {
+        quizRetryIds = null;
+        renderReadingQuiz();
+      });
+    }
+
+    const resetBtn = document.getElementById("rgResetQuizBtn");
+    if (resetBtn) {
+      resetBtn.addEventListener("click", () => {
+        state.readingQuizAnswers = {};
+        quizRetryIds = null;
+        saveState();
+        updateProgressBar();
+        renderReadingQuiz();
+      });
+    }
+  }
+
+  function renderReadingAll() {
+    if (!DATA || !DATA.readingGuide) return;
+    renderReadingOverview();
+    renderReadingThemes();
+    renderReadingPeople();
+    renderReadingCompare();
+    renderReadingQuiz();
+  }
+
   function renderAll() {
     renderFilterChips();
     renderMaterials();
@@ -909,6 +1710,7 @@
     renderMoodMatrix();
     renderEchoPairs();
     renderCloze();
+    renderReadingAll();
     updateProgressBar();
   }
 
